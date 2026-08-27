@@ -10,6 +10,13 @@ import {
   AssetCategory
 } from '../types';
 import { INITIAL_USERS, INITIAL_ITEMS, INITIAL_REQUESTS, INITIAL_NOTIFICATIONS } from '../mockData';
+import {
+  getSupabaseClient,
+  getStoredSupabaseConfig,
+  mapSupabaseUserToAppUser,
+  syncUserProfileToSupabase,
+  AuthProfileData
+} from '../lib/supabase';
 
 interface OverdueCheckResult {
   hasOverdue: boolean;
@@ -31,6 +38,18 @@ interface AppContextType {
   selectedItemForModal: Item | null;
   setSelectedItemForModal: (item: Item | null) => void;
   
+  // Auth state & methods
+  isAuthenticated: boolean;
+  authLoading: boolean;
+  authError: string | null;
+  setAuthError: (err: string | null) => void;
+  signIn: (email: string, password: string) => Promise<{ success: boolean; message: string }>;
+  signUp: (email: string, password: string, profile: AuthProfileData) => Promise<{ success: boolean; message: string }>;
+  signOut: () => Promise<void>;
+  demoLogin: (user: User) => void;
+  supabaseConfig: { url: string; anonKey: string; isConfigured: boolean };
+  reloadSupabaseConfig: () => void;
+
   // Actions
   checkUserHasOverdue: (userId: string) => OverdueCheckResult;
   createCheckoutRequest: (data: {
@@ -63,10 +82,38 @@ const STORAGE_KEYS = {
   REQUESTS: 'asset_mgmt_requests_v1',
   NOTIFICATIONS: 'asset_mgmt_notifications_v1',
   CURRENT_USER: 'asset_mgmt_current_user_v1',
+  IS_AUTHENTICATED: 'asset_mgmt_is_auth_v1',
+  LOCAL_USERS: 'asset_mgmt_registered_users_v1',
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [users] = useState<User[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<User[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.LOCAL_USERS);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      } catch (e) {
+        // fallback
+      }
+    }
+    return INITIAL_USERS;
+  });
+
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    const savedAuth = localStorage.getItem(STORAGE_KEYS.IS_AUTHENTICATED);
+    return savedAuth === 'true';
+  });
+
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [supabaseConfig, setSupabaseConfig] = useState(getStoredSupabaseConfig());
+
+  const reloadSupabaseConfig = () => {
+    setSupabaseConfig(getStoredSupabaseConfig());
+  };
+
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
     if (saved) {
@@ -119,7 +166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedOverdueFilter, setSelectedOverdueFilter] = useState<string | null>(null);
   const [selectedItemForModal, setSelectedItemForModal] = useState<Item | null>(null);
 
-  // Sync to localStorage
+  // Sync state to localStorage
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.ITEMS, JSON.stringify(items));
   }, [items]);
@@ -135,6 +182,239 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
   }, [currentUser]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.IS_AUTHENTICATED, isAuthenticated ? 'true' : 'false');
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.LOCAL_USERS, JSON.stringify(users));
+  }, [users]);
+
+  // Listen to Supabase Auth State changes on mount & config changes
+  useEffect(() => {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+
+    // Check initial session
+    sb.auth.getSession().then(async ({ data: { session } }) => {
+      if (session?.user) {
+        let profileData: any = null;
+        try {
+          const { data } = await sb.from('profiles').select('*').eq('id', session.user.id).single();
+          profileData = data;
+        } catch (e) {
+          // ignore if table doesn't exist
+        }
+        const appUser = mapSupabaseUserToAppUser(session.user, profileData);
+        setCurrentUser(appUser);
+        setIsAuthenticated(true);
+        setUsers((prev) => (prev.some((u) => u.id === appUser.id) ? prev : [appUser, ...prev]));
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange(async (event, session) => {
+      if (event === 'SIGNED_IN' && session?.user) {
+        let profileData: any = null;
+        try {
+          const { data } = await sb.from('profiles').select('*').eq('id', session.user.id).single();
+          profileData = data;
+        } catch (e) {
+          // fallback
+        }
+        const appUser = mapSupabaseUserToAppUser(session.user, profileData);
+        setCurrentUser(appUser);
+        setIsAuthenticated(true);
+        setUsers((prev) => (prev.some((u) => u.id === appUser.id) ? prev : [appUser, ...prev]));
+      } else if (event === 'SIGNED_OUT') {
+        setIsAuthenticated(false);
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [supabaseConfig.url, supabaseConfig.anonKey]);
+
+  // Auth Action: Sign In
+  const signIn = async (email: string, password: string): Promise<{ success: boolean; message: string }> => {
+    setAuthLoading(true);
+    setAuthError(null);
+
+    const sb = getSupabaseClient();
+
+    if (sb) {
+      try {
+        const { data, error } = await sb.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+
+        if (error) {
+          setAuthLoading(false);
+          setAuthError(`[Supabase Auth 오류] ${error.message}`);
+          return { success: false, message: error.message };
+        }
+
+        if (data.user) {
+          let profileData: any = null;
+          try {
+            const { data: pData } = await sb.from('profiles').select('*').eq('id', data.user.id).single();
+            profileData = pData;
+          } catch (e) {
+            // ignore
+          }
+
+          const appUser = mapSupabaseUserToAppUser(data.user, profileData);
+          setCurrentUser(appUser);
+          setIsAuthenticated(true);
+          setUsers((prev) => (prev.some((u) => u.id === appUser.id) ? prev : [appUser, ...prev]));
+
+          // Record login log to profiles table if available
+          try {
+            await sb.from('profiles').upsert({
+              id: data.user.id,
+              email: appUser.email,
+              last_sign_in_at: new Date().toISOString(),
+            });
+          } catch (e) {
+            // ignore
+          }
+
+          setAuthLoading(false);
+          return { success: true, message: '로그인되었습니다.' };
+        }
+      } catch (err: any) {
+        setAuthLoading(false);
+        setAuthError(err.message || '로그인 중 오류가 발생했습니다.');
+        return { success: false, message: err.message };
+      }
+    }
+
+    // Fallback if Supabase not configured: Match local demo accounts
+    const matchedUser = users.find(
+      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
+    );
+
+    if (matchedUser) {
+      setCurrentUser(matchedUser);
+      setIsAuthenticated(true);
+      setAuthLoading(false);
+      return { success: true, message: '로그인되었습니다.' };
+    }
+
+    // Create ad-hoc demo user if none matches
+    const demoUser: User = {
+      id: `USR-${Date.now()}`,
+      name: email.split('@')[0],
+      email: email.trim(),
+      department: '바이오연구1팀',
+      role: 'EMPLOYEE',
+      roleTitle: '연구원',
+      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+    };
+
+    setUsers((prev) => [demoUser, ...prev]);
+    setCurrentUser(demoUser);
+    setIsAuthenticated(true);
+    setAuthLoading(false);
+    return { success: true, message: '로그인되었습니다.' };
+  };
+
+  // Auth Action: Sign Up (Stores user in Supabase Auth and Profiles)
+  const signUp = async (
+    email: string,
+    password: string,
+    profile: AuthProfileData
+  ): Promise<{ success: boolean; message: string }> => {
+    setAuthLoading(true);
+    setAuthError(null);
+
+    const sb = getSupabaseClient();
+
+    if (sb) {
+      try {
+        const { data, error } = await sb.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              name: profile.name,
+              department: profile.department,
+              role: profile.role,
+              roleTitle: profile.roleTitle,
+              avatar: profile.avatar,
+            },
+          },
+        });
+
+        if (error) {
+          setAuthLoading(false);
+          setAuthError(`[Supabase 계정 등록 실패] ${error.message}`);
+          return { success: false, message: error.message };
+        }
+
+        if (data.user) {
+          // Sync profile to Supabase database
+          await syncUserProfileToSupabase(sb, data.user.id, email.trim(), profile);
+
+          const appUser = mapSupabaseUserToAppUser(data.user, profile);
+          setCurrentUser(appUser);
+          setIsAuthenticated(true);
+          setUsers((prev) => [appUser, ...prev.filter((u) => u.id !== appUser.id)]);
+
+          setAuthLoading(false);
+          return { success: true, message: 'Supabase 계정 등록 및 로그인이 완료되었습니다.' };
+        }
+      } catch (err: any) {
+        setAuthLoading(false);
+        setAuthError(err.message || '회원가입 처리 중 오류가 발생했습니다.');
+        return { success: false, message: err.message };
+      }
+    }
+
+    // Fallback: Local registration
+    const newUser: User = {
+      id: `USR-${Date.now()}`,
+      name: profile.name,
+      email: email.trim(),
+      department: profile.department,
+      role: profile.role,
+      roleTitle: profile.roleTitle,
+      avatar: profile.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+      canApproveForDept: profile.role === 'APPROVER' ? profile.department : undefined,
+    };
+
+    setUsers((prev) => [newUser, ...prev]);
+    setCurrentUser(newUser);
+    setIsAuthenticated(true);
+    setAuthLoading(false);
+    return { success: true, message: '계정이 생성되고 로그인되었습니다.' };
+  };
+
+  // Auth Action: Sign Out
+  const signOut = async () => {
+    const sb = getSupabaseClient();
+    if (sb) {
+      try {
+        await sb.auth.signOut();
+      } catch (e) {
+        // ignore
+      }
+    }
+    setIsAuthenticated(false);
+    localStorage.removeItem(STORAGE_KEYS.IS_AUTHENTICATED);
+  };
+
+  // Auth Action: Quick Demo Switch
+  const demoLogin = (user: User) => {
+    setCurrentUser(user);
+    setIsAuthenticated(true);
+    setAuthError(null);
+  };
+
 
   // Check if user has overdue items (Policy: Locks out new checkout creation)
   const checkUserHasOverdue = (userId: string): OverdueCheckResult => {
@@ -625,6 +905,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSelectedOverdueFilter,
         selectedItemForModal,
         setSelectedItemForModal,
+        isAuthenticated,
+        authLoading,
+        authError,
+        setAuthError,
+        signIn,
+        signUp,
+        signOut,
+        demoLogin,
+        supabaseConfig,
+        reloadSupabaseConfig,
         checkUserHasOverdue,
         createCheckoutRequest,
         approveRequest,

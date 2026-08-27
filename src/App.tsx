@@ -8,9 +8,15 @@ import { CheckoutManagement } from './components/CheckoutManagement';
 import { InfoDeskScanner } from './components/InfoDeskScanner';
 import { OverdueManagement } from './components/OverdueManagement';
 import { BarcodeModal } from './components/BarcodeModal';
+import { AuthScreen } from './components/AuthScreen';
 
-const MainLayout: React.FC = () => {
-  const { activeTab, selectedItemForModal, setSelectedItemForModal } = useApp();
+const AppContent: React.FC = () => {
+  const { isAuthenticated, activeTab, selectedItemForModal, setSelectedItemForModal } = useApp();
+
+  // If user is not authenticated, display the login / registration portal
+  if (!isAuthenticated) {
+    return <AuthScreen />;
+  }
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] text-[#111827] flex flex-col font-sans selection:bg-black selection:text-white">
@@ -47,9 +53,9 @@ const MainLayout: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-3 font-mono text-[11px] uppercase tracking-wider text-neutral-600 font-bold">
-            <span>MSDS HAZMAT: COMPLIANT</span>
+            <span>SUPABASE AUTH: ACTIVE</span>
             <span>//</span>
-            <span>IT DLP: ACTIVE</span>
+            <span>MSDS HAZMAT: COMPLIANT</span>
             <span>//</span>
             <span>CODE128 SCANNER: READY</span>
           </div>
@@ -62,7 +68,8 @@ const MainLayout: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <MainLayout />
+      <AppContent />
     </AppProvider>
   );
 }
+

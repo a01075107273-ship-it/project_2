@@ -13,8 +13,12 @@ import {
   CheckCircle2,
   ShieldAlert,
   ChevronDown,
-  Building2
+  Building2,
+  Database,
+  LogOut,
+  Settings
 } from 'lucide-react';
+import { SupabaseConfigModal } from './SupabaseConfigModal';
 
 export const Navbar: React.FC = () => {
   const {
@@ -29,10 +33,14 @@ export const Navbar: React.FC = () => {
     markAllNotificationsAsRead,
     checkUserHasOverdue,
     resetToDefaultData,
+    signOut,
+    supabaseConfig,
+    reloadSupabaseConfig,
   } = useApp();
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [showSupabaseModal, setShowSupabaseModal] = useState(false);
 
   // Calculate counts for badges
   const overdueCount = requests.filter((r) => r.status === 'OVERDUE').length;
@@ -96,8 +104,24 @@ export const Navbar: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Action Tools: Role Switcher & Notifications */}
-          <div className="flex items-center gap-3">
+          {/* Right Action Tools: Supabase Status, Role Switcher & Notifications */}
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Supabase Parameter Quick Trigger */}
+            <button
+              onClick={() => setShowSupabaseModal(true)}
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono font-black uppercase border-2 border-black transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[1px] active:translate-y-[1px] ${
+                supabaseConfig.isConfigured
+                  ? 'bg-yellow-400 text-black hover:bg-yellow-300'
+                  : 'bg-neutral-100 text-neutral-800 hover:bg-neutral-200'
+              }`}
+              title="Supabase URL 및 API Key 파라미터 설정"
+            >
+              <Database className="w-3.5 h-3.5 text-black" />
+              <span>
+                {supabaseConfig.isConfigured ? 'SUPABASE: CONNECTED' : 'SUPABASE: PARAMS'}
+              </span>
+            </button>
+
             {/* Overdue Lockout Banner for current user */}
             {userOverdueStatus.hasOverdue && (
               <div 
@@ -188,7 +212,7 @@ export const Navbar: React.FC = () => {
               )}
             </div>
 
-            {/* Role Switcher */}
+            {/* User Profile & Role Switcher */}
             <div className="relative">
               <button
                 onClick={() => {
@@ -216,12 +240,35 @@ export const Navbar: React.FC = () => {
               {/* User Switcher Dropdown */}
               {showUserMenu && (
                 <div className="absolute right-0 mt-2 w-72 bg-white border-2 border-black text-black z-50 p-2 overflow-hidden shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]">
-                  <div className="px-3 py-2 border-b-2 border-black mb-2 bg-neutral-100">
+                  <div className="px-3 py-2 border-b-2 border-black mb-2 bg-neutral-100 flex items-center justify-between">
                     <span className="text-[10px] font-black text-black uppercase tracking-widest font-mono">
-                      // 테스트 사용자 역할 전환
+                      // 현재 로그인 계정
                     </span>
+                    <button
+                      onClick={() => {
+                        setShowUserMenu(false);
+                        setShowSupabaseModal(true);
+                      }}
+                      className="text-[10px] font-mono font-black uppercase text-black underline flex items-center gap-1"
+                    >
+                      <Settings className="w-3 h-3" />
+                      설정
+                    </button>
                   </div>
-                  <div className="space-y-1.5">
+
+                  <div className="p-2 mb-2 bg-neutral-50 border border-neutral-300 text-xs font-mono">
+                    <div className="font-black text-black">{currentUser.name}</div>
+                    <div className="text-neutral-600 text-[11px] truncate">{currentUser.email}</div>
+                    <div className="text-neutral-500 text-[10px] mt-0.5">
+                      소속: {currentUser.department} · {currentUser.roleTitle}
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-1.5 text-[10px] font-mono font-bold text-neutral-600 uppercase">
+                    테스트 계정 전환
+                  </div>
+
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
                     {users.map((u) => {
                       const isSelected = u.id === currentUser.id;
                       const hasOverdue = checkUserHasOverdue(u.id).hasOverdue;
@@ -242,7 +289,7 @@ export const Navbar: React.FC = () => {
                           <img
                             src={u.avatar}
                             alt={u.name}
-                            className="w-8 h-8 object-cover border border-neutral-400"
+                            className="w-7 h-7 object-cover border border-neutral-400"
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
@@ -270,7 +317,18 @@ export const Navbar: React.FC = () => {
                     })}
                   </div>
 
-                  <div className="pt-2 mt-2 border-t-2 border-black">
+                  <div className="pt-2 mt-2 border-t-2 border-black space-y-1.5">
+                    <button
+                      onClick={() => {
+                        signOut();
+                        setShowUserMenu(false);
+                      }}
+                      className="w-full text-xs font-black uppercase text-black hover:bg-neutral-100 border-2 border-black p-2 flex items-center justify-center gap-1.5 transition-colors font-mono"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      로그아웃 (Sign Out)
+                    </button>
+
                     <button
                       onClick={() => {
                         if (window.confirm('모든 데이터를 초기 샘플 데이터로 복원하시겠습니까?')) {
@@ -278,9 +336,9 @@ export const Navbar: React.FC = () => {
                           setShowUserMenu(false);
                         }
                       }}
-                      className="w-full text-xs font-black uppercase text-rose-700 hover:bg-rose-50 border-2 border-dashed border-rose-400 p-2 flex items-center justify-center gap-1.5 transition-colors"
+                      className="w-full text-[11px] font-black uppercase text-rose-700 hover:bg-rose-50 border border-dashed border-rose-400 p-1.5 flex items-center justify-center gap-1.5 transition-colors font-mono"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
+                      <RotateCcw className="w-3 h-3" />
                       샘플 데이터 초기화 (Reset)
                     </button>
                   </div>
@@ -320,6 +378,15 @@ export const Navbar: React.FC = () => {
           })}
         </nav>
       </div>
+
+      {/* Supabase Parameter Configuration Modal */}
+      <SupabaseConfigModal
+        isOpen={showSupabaseModal}
+        onClose={() => setShowSupabaseModal(false)}
+        onConfigSaved={() => {
+          reloadSupabaseConfig();
+        }}
+      />
     </header>
   );
 };
