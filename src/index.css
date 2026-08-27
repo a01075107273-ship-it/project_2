@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@layer utilities {
+  @media print {
+    body * {
+      visibility: hidden;
+    }
+    #printable-barcode-label, #printable-barcode-label * {
+      visibility: visible;
+    }
+    #printable-barcode-label {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      margin: 0;
+      padding: 20px;
+      border: 1px solid #000;
+      background: #fff;
+    }
+  }
+}
+

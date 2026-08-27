@@ -1,0 +1,6 @@
+{
+  "name": "사내 시약·자산·전자기기 반입/반출 관리 시스템",
+  "description": "사내 시약, 연구용 자산, IT 전자기기의 반입/반출 워크플로우, 바코드 스캔, 승인 결재, 기한초과 독촉 및 엑셀 일괄 등록 시스템",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
